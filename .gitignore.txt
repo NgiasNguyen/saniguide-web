@@ -9,3 +9,7 @@ __pycache__/
 # IDE/editor
 .vscode/
 .idea/
+
+files.db
+__pycache__/
+*.pyc
