@@ -1,88 +1,103 @@
-# Saniguide Upload Server
+# Minimal Excel Upload Web Server – Instructions
 
-Minimal web server for handling Excel file uploads, providing API endpoints and a simple web UI.
-
----
-
-## Requirements
-
-* Python **3.9+**
-* Recommended: create a virtual environment (`venv`)
+## 1. Requirements
+- Python 3.9+
+- Install dependencies:
+  ```bash
+  pip install fastapi uvicorn sqlite-utils jinja2 python-multipart
+  ```
 
 ---
 
-## Installation
+## 2. Start the Server
+Run the script (must be in the same folder as `upload_server.py`):
 
 ```bash
-# Clone the repository
-git clone https://bitbucket.org/havino/saniguide-web.git
-cd Upload_server
-
-# Create & activate virtual environment
-python -m venv venv
-source venv/bin/activate    # On macOS/Linux
-venv\Scripts\activate       # On Windows
-
-# Install dependencies
-pip install -r requirements.txt
+uvicorn upload_server:api --reload --port 8000
 ```
 
----
+The server will listen at:
+- `http://127.0.0.1:8000` (localhost only)
+- `http://<your_LAN_IP>:8000` (accessible from other devices on the same network)
 
-## Usage
+To run on LAN (so other devices in the same WiFi/network can access):
 
 ```bash
-# Run the server
-uvicorn main:app --reload
+uvicorn upload_server:api --host 0.0.0.0 --port 8000
 ```
 
-Then open your browser at:
-👉 [http://localhost:8000](http://localhost:8000)
-
----
-
-## Project Structure
+Then tell other devices to open:
 
 ```
-Upload_server/
-│── main.py              # Entry point of the server
-│── requirements.txt     # Dependencies
-│── README.md            # Project documentation
-└── ...
+http://<your_LAN_IP>:8000
 ```
 
----
-
-## Deployment
-
-For production, consider using:
-
-* **Gunicorn** + **Uvicorn workers**
-* **Nginx** as reverse proxy
-* System service (`systemd`) or Docker for auto-start
+*(Replace `<your_LAN_IP>` with your computer’s IP address, e.g. `192.168.1.42`)*
 
 ---
 
-## Contribution
-
-1. Fork this repository
-2. Create a new branch (`git checkout -b feature-xyz`)
-3. Commit your changes (`git commit -m "Add feature xyz"`)
-4. Push to your branch (`git push origin feature-xyz`)
-5. Create a Pull Request
-s
----
-
-## License
-
-This project is private. Do not distribute without permission.
-
----
-
-Bạn chỉ cần copy đoạn trên vào `README.md` mới → rồi chạy:
+## 3. Health Check
+Open in browser or run:
 
 ```bash
-git add README.md
-git commit -m "Rewrite README.md with clean documentation"
-git push origin main
-```s
+curl http://127.0.0.1:8000/health
+```
+
+Expected response:
+
+```json
+{"status": "ok"}
+```
+
+---
+
+## 4. Upload a File (device side)
+Devices upload using a **shared secret**.  
+You can provide the secret via HTTP header or form field.
+
+### From own device:
+```bash
+curl -X POST "http://127.0.0.1:8000/api/files/upload" \
+  -H "X-Device-Secret: devicesecret123" \
+  -F "room_id=<Room_id>" \
+  -F "group_id=<Group_id>" \
+  -F "day=<date>" \
+  -F "report_type=<Report_type>" \
+  -F "file=@/path/to/file.xlsx"
+```
+
+### From other devices:
+```bash
+curl -X POST "http://<your_LAN_IP>:8000/api/files/upload" \
+  -H "X-Device-Secret: devicesecret123" \
+  -F "room_id=<Room_id>" \
+  -F "group_id=<Group_id>" \
+  -F "day=<date>" \
+  -F "report_type=<Report_type>" \
+  -F "file=@/path/to/file.xlsx"
+```
+
+If successful, response will look like:
+
+```json
+{"status":"ok","stored_filename":"<random_id>.xlsx"}
+```
+
+📂 Files are stored in the `uploads/` folder.
+
+---
+
+## 5. Web UI (user side)
+- Open browser:
+  - `http://127.0.0.1:8000/login`
+  - or (from LAN) `http://<your_LAN_IP>:8000/login`
+
+- **Login credentials (default):**
+  - Username: `admin`
+  - Password: `admin123`
+
+*(These are defined inside `upload_server.py` — change them there if needed.)*
+
+- After login, you will see a table of uploaded files.
+- Filter by `room_id`, `group_id`, `day`, or `report_type`.
+- Click **Download** to get the original Excel file.
