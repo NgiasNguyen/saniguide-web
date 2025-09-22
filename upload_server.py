@@ -26,6 +26,11 @@ from itsdangerous import URLSafeSerializer
 DEVICE_SHARED_SECRET = os.getenv("DEVICE_SHARED_SECRET", "devicesecret123")
 UI_USERNAME = os.getenv("UI_USERNAME", "admin")
 UI_PASSWORD = os.getenv("UI_PASSWORD", "admin123")
+# All users and roles
+USERS = {
+    UI_USERNAME: {"password": UI_PASSWORD, "role": "admin"},  # admin account
+    "kalnes": {"password": "kalnes123", "role": "download"}, # download-only account
+}
 SECRET_KEY = os.getenv("SECRET_KEY", "replace-this-with-a-strong-secret")
 SESSION_COOKIE = "session_token"
 UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", "uploads"))
@@ -151,14 +156,14 @@ def parse_session(token: str):
         return None
 
 
-def require_login(request: Request):
+def require_login(request):
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
         raise HTTPException(status_code=status.HTTP_303_SEE_OTHER, detail="login required")
-    user = parse_session(token)
-    if not user:
+    user = parse_session(token)  
+    if not user or user.get("username") not in USERS:
         raise HTTPException(status_code=status.HTTP_303_SEE_OTHER, detail="invalid session")
-    return user
+    return user 
 
 
 # ---------- API endpoint for devices ----------
@@ -173,6 +178,7 @@ async def upload_api(
     day: str = Form(None),
     report_type: str = Form(...),
     time: str = Form(None),
+    
 ):
     """
     Devices upload an Excel file (multipart/form-data).
@@ -323,14 +329,20 @@ def login_get(request: Request, error: str = ""):
 
 
 @api.post("/login", response_class=HTMLResponse)
-def login_post(response: Response, username: str = Form(...), password: str = Form(...)):
-    if username == UI_USERNAME and password == UI_PASSWORD:
-        token = create_session(username)
+def login_post(
+    request: Request,            
+    response: Response,
+    username: str = Form(...),
+    password: str = Form(...),
+):
+    user = USERS.get(username)
+    if user and password == user["password"]:
+        token = create_session({"username": username, "role": user["role"]})
         resp = RedirectResponse(url="/files", status_code=status.HTTP_303_SEE_OTHER)
         resp.set_cookie(SESSION_COOKIE, token, httponly=True)
         return resp
-    
-    return login_get(Request({}), error="Invalid username or password")
+    else:
+        return login_get(request, error="Invalid username or password")
 
 
 @api.get("/logout")
@@ -348,7 +360,6 @@ def files_list(
     day: Optional[str] = None,
     report_type: Optional[str] = None,
 ):
-    # require login
     try:
         user = require_login(request)
     except HTTPException:
@@ -356,150 +367,90 @@ def files_list(
 
     rows = query_records(room_id=room_id, group_id=group_id, day=day, report_type=report_type)
 
-    # Build simple HTML table
-    rows_html = ""
+    def esc(s):
+        return (s if s else "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    # Build table rows
+    table_rows = ""
     for r in rows:
         rid, stored_fn, orig_fn, r_room, r_group, r_day, r_type, r_time, r_uploader, r_uploaded_at = r
-        # Escape HTML minimally
-        def esc(s):
-            return (s if s is not None else "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        uploaded_fmt = datetime.fromisoformat(r_uploaded_at.replace("Z", "")).strftime("%Y-%m-%d %H:%M:%S")
+        delete_link = ""
+        if user["role"] == "admin":
+            delete_link = f"""<a href="#" onclick="deleteFile({rid}); return false;" style="color:red;">Delete</a>"""
+        table_rows += f"""
+        <tr>
+            <td>{rid}</td>
+            <td>{esc(orig_fn)}</td>
+            <td>{esc(r_room)}</td>
+            <td>{esc(r_group)}</td>
+            <td>{esc(r_day)}</td>
+            <td>{esc(r_type)}</td>
+            <td>{esc(r_time)}</td>
+            <td>{esc(r_uploader)}</td>
+            <td>{uploaded_fmt}</td>
+            <td><a href='/download/{rid}'>Download</a> {delete_link}</td>
+        </tr>
+        """
 
-        rows_html += (
-            "<tr>"
-            f"<td>{rid}</td>"
-            f"<td>{esc(orig_fn)}</td>"
-            f"<td>{esc(r_room)}</td>"
-            f"<td>{esc(r_group)}</td>"
-            f"<td>{esc(r_day)}</td>"
-            f"<td>{esc(r_type)}</td>"
-            f"<td>{esc(r_time)}</td>"
-            f"<td>{esc(r_uploader)}</td>"
-            f"<td>{esc(r_uploaded_at)}</td>"
-            f"<td><a href='/download/{rid}'>Download</a></td>"
-            "</tr>"
-        )
+    if not table_rows:
+        table_rows = "<tr><td colspan='10'>No results</td></tr>"
 
     html = f"""
     <html>
     <head>
         <style>
-        body {{
-            font-family: Arial, sans-serif;
-            background-color: #f7f7f7;
-            margin: 20px;
-        }}
-        .logo {{
-            text-align: center;
-            margin-bottom: 20px;
-        }}
-        .logo img {{
-            height: 80px;
-        }}
-        table {{
-            width: 100%;
-            border-collapse: collapse;
-            margin-top: 20px;
-            background-color: #fff;
-            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-        }}
-        th, td {{
-            padding: 10px;
-            text-align: left;
-            border-bottom: 1px solid #ddd;
-        }}
-        th {{
-            background-color: #4CAF50;
-            color: white;
-        }}
-        tr:hover {{background-color: #f1f1f1;}}
-        button, select, input[type=text] {{
-            padding: 5px 8px;
-            margin-right: 5px;
-            border-radius: 4px;
-            border: 1px solid #ccc;
-        }}
-        button {{
-            background-color: #4CAF50;
-            color: white;
-            border: none;
-            cursor: pointer;
-        }}
-        button:hover {{ background-color: #45a049; }}
+            body {{ font-family: Arial, sans-serif; background-color:#f7f7f7; margin:20px; }}
+            .logo {{ text-align:center; margin-bottom:20px; }}
+            .logo img {{ height:80px; }}
+            table {{ width:100%; border-collapse:collapse; background:#fff; box-shadow:0 2px 4px rgba(0,0,0,0.1); }}
+            th, td {{ padding:10px; border-bottom:1px solid #ddd; text-align:left; }}
+            th {{ background:#4CAF50; color:white; }}
+            tr:hover {{ background:#f1f1f1; }}
+            button, a {{ padding:5px 8px; border-radius:4px; text-decoration:none; }}
+            a {{ color:#4CAF50; }}
         </style>
+        <script>
+            function deleteFile(id){{
+                if(confirm('Are you sure you want to delete this file?')) {{
+                    fetch('/delete/' + id, {{
+                        method: 'POST',
+                        credentials: 'same-origin'
+                    }}).then(r => r.json()).then(res => {{
+                        alert(res.message || 'Deleted');
+                        window.location.reload();
+                    }}).catch(err => alert('Error deleting file'));
+                }}
+            }}
+        </script>
     </head>
     <body>
         <div class="logo">
-        <img src="https://e-gis.no/wp-content/uploads/2025/02/SANIGUIDE2.png" alt="SANIGUIDE Logo">
+            <img src="https://e-gis.no/wp-content/uploads/2025/02/SANIGUIDE2.png" alt="SANIGUIDE Logo">
         </div>
 
-                <!-- Header with user info -->
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px;">
             <div>
-                Logged in as <strong>{user}</strong>. 
+                Logged in as <strong>{esc(user['username'])}</strong> ({esc(user['role'])}) 
                 <a href="/logout">Logout</a>
             </div>
         </div>
 
-        <!-- Filters inline with title -->
-        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:15px; margin-bottom:20px;">
-            <h3 style="margin:0;">Filters:</h3>
-            <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end;">
-                <div style="display:flex; flex-direction:column;">
-                    <label>Room ID:</label>
-                    <input name="room_id" value="{room_id or ''}" placeholder="e.g. 101" />
-                </div>
-                <div style="display:flex; flex-direction:column;">
-                    <label>Group ID:</label>
-                    <input name="group_id" value="{group_id or ''}" placeholder="e.g. G1" />
-                </div>
-                <div style="display:flex; flex-direction:column;">
-                    <label>Day:</label>
-                    <input name="day" value="{day or ''}" placeholder="YYYY-MM-DD" />
-                </div>
-                <div style="display:flex; flex-direction:column;">
-                    <label>Type:</label>
-                    <select name="report_type">
-                        <option value="">(any)</option>
-                        <option value="daily" {"selected" if report_type=="daily" else ""}>daily</option>
-                        <option value="periodic" {"selected" if report_type=="periodic" else ""}>periodic</option>
-                    </select>
-                </div>
-                <div>
-                    <button type="submit">Apply Filters</button>
-                </div>
-            </div>
-        </div>
-
-
-
         <table>
-        <thead>
-            <tr>
-            <th>ID</th><th>Original filename</th><th>Room</th><th>Group</th><th>Day</th><th>Type</th><th>Time</th><th>Uploader</th><th>Uploaded at</th><th>Action</th>
-            </tr>
-        </thead>
-        <tbody>
-            {"".join([
-            f"<tr>"
-            f"<td>{r[0]}</td>"
-            f"<td>{r[2]}</td>"
-            f"<td>{r[3] or ''}</td>"
-            f"<td>{r[4] or ''}</td>"
-            f"<td>{r[5] or ''}</td>"
-            f"<td>{r[6] or ''}</td>"
-            f"<td>{r[7] or ''}</td>"
-            f"<td>{r[8] or ''}</td>"
-            f"<td>{datetime.fromisoformat(r[9].replace('Z','')).strftime('%Y-%m-%d %H:%M:%S')}</td>"
-            f"<td><a href='/download/{r[0]}'>Download</a></td>"
-            f"</tr>"
-            for r in rows
-            ]) or '<tr><td colspan="10">No results</td></tr>'}
-        </tbody>
+            <thead>
+                <tr>
+                    <th>ID</th><th>Original filename</th><th>Room</th><th>Group</th>
+                    <th>Day</th><th>Type</th><th>Time</th><th>Uploader</th>
+                    <th>Uploaded at</th><th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {table_rows}
+            </tbody>
         </table>
     </body>
     </html>
     """
-
     return HTMLResponse(content=html)
 
 
@@ -522,6 +473,30 @@ def download_file(rec_id: int, request: Request):
     # FileResponse with filename parameter to set attachment name (handles unicode)
     return FileResponse(path, media_type="application/octet-stream", filename=orig_fn)
 
+@api.post("/delete/{rec_id}")
+def delete_file(rec_id: int, request: Request):
+    # Check login
+    user = require_login(request)
+    if user['role'] != 'admin':  # only admin can delete
+        raise HTTPException(status_code=403, detail="Only admin can delete files")
+
+    rec = get_record_by_id(rec_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="File not found")
+    
+    _id, stored_fn, _ = rec
+    path = UPLOAD_DIR / stored_fn
+    if path.exists():
+        path.unlink()  # delete the file from disk
+    
+    # delete DB record
+    con = sqlite3.connect(DB_PATH)
+    cur = con.cursor()
+    cur.execute("DELETE FROM uploads WHERE id = ?", (rec_id,))
+    con.commit()
+    con.close()
+    
+    return {"status": "ok", "message": f"File {stored_fn} deleted"}
 
 # ---------- Simple health endpoint ----------
 @api.get("/health")
