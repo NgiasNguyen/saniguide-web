@@ -13,3 +13,5 @@ __pycache__/
 files.db
 __pycache__/
 *.pyc
+
+uploads/

@@ -13,23 +13,23 @@
 Run the script (must be in the same folder as `upload_server.py`):
 
 ```bash
-uvicorn upload_server:api --reload --port 8000
+uvicorn upload_server:api --reload --port 80
 ```
 
 The server will listen at:
-- `http://127.0.0.1:8000` (localhost only)
-- `http://<your_LAN_IP>:8000` (accessible from other devices on the same network)
+- `http://127.0.0.1` (localhost only)
+- `http://<your_LAN_IP>` (accessible from other devices on the same network)
 
 To run on LAN (so other devices in the same WiFi/network can access):
 
 ```bash
-uvicorn upload_server:api --host 0.0.0.0 --port 8000
+uvicorn upload_server:api --host 0.0.0.0 --port 80
 ```
 
 Then tell other devices to open:
 
 ```
-http://<your_LAN_IP>:8000
+http://<your_LAN_IP>
 ```
 
 *(Replace `<your_LAN_IP>` with your computer’s IP address, e.g. `192.168.1.42`)*
@@ -40,7 +40,7 @@ http://<your_LAN_IP>:8000
 Open in browser or run:
 
 ```bash
-curl http://127.0.0.1:8000/health
+curl http://127.0.0.1/health
 ```
 
 Expected response:
@@ -57,7 +57,7 @@ You can provide the secret via HTTP header or form field.
 
 ### From own device:
 ```bash
-curl -X POST "http://127.0.0.1:8000/api/files/upload" \
+curl -X POST "http://127.0.0.1/api/files/upload" \
   -H "X-Device-Secret: devicesecret123" \
   -F "room_id=<Room_id>" \
   -F "group_id=<Group_id>" \
@@ -68,7 +68,7 @@ curl -X POST "http://127.0.0.1:8000/api/files/upload" \
 
 ### From other devices:
 ```bash
-curl -X POST "http://<your_LAN_IP>:8000/api/files/upload" \
+curl -X POST "http://<your_LAN_IP>/api/files/upload" \
   -H "X-Device-Secret: devicesecret123" \
   -F "room_id=<Room_id>" \
   -F "group_id=<Group_id>" \
@@ -89,8 +89,8 @@ If successful, response will look like:
 
 ## 5. Web UI (user side)
 - Open browser:
-  - `http://127.0.0.1:8000/login`
-  - or (from LAN) `http://<your_LAN_IP>:8000/login`
+  - `http://127.0.0.1/login`
+  - or (from LAN) `http://<your_LAN_IP>/login`
 
 - **Login credentials (default):**
   - Username: `admin`
