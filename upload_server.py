@@ -436,6 +436,26 @@ def files_list(
             </div>
         </div>
 
+        <form method="get" action="/files" style="margin-bottom:20px;">
+            <label>Room ID:</label>
+            <input name="room_id" value="{room_id or ''}" placeholder="e.g. G1" />
+            
+            <label>Group ID:</label>
+            <input name="group_id" value="{group_id or ''}" placeholder="e.g. 101" />
+            
+            <label>Day:</label>
+            <input name="day" value="{day or ''}" placeholder="YYYY-MM-DD" />
+            
+            <label>Report Type:</label>
+            <select name="report_type">
+                <option value="">(any)</option>
+                <option value="daily" {"selected" if report_type=="daily" else ""}>daily</option>
+                <option value="periodic" {"selected" if report_type=="periodic" else ""}>periodic</option>
+            </select>
+            
+            <button type="submit">Apply Filters</button>
+        </form>
+
         <table>
             <thead>
                 <tr>
