@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 from fastapi import (
     Cookie,
@@ -61,8 +62,6 @@ def init_db():
         group_id TEXT,
         day TEXT,
         report_type TEXT,
-        time TEXT,
-        uploader TEXT,
         uploaded_at TEXT
     )
     """
@@ -81,14 +80,12 @@ def add_record(
     group_id: Optional[str],
     day: Optional[str],
     report_type: Optional[str],
-    time_val: Optional[str],
-    uploader: str,
 ):
     con = sqlite3.connect(DB_PATH)
     cur = con.cursor()
     cur.execute(
         """
-    INSERT INTO uploads (stored_filename, original_filename, room_id, group_id, day, report_type, time, uploader, uploaded_at)
+    INSERT INTO uploads (stored_filename, original_filename, room_id, group_id, day, report_type, uploaded_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     """,
         (
@@ -98,8 +95,6 @@ def add_record(
             group_id,
             day,
             report_type,
-            time_val,
-            uploader,
             datetime.utcnow().isoformat() + "Z",
         ),
     )
@@ -110,7 +105,7 @@ def add_record(
 def query_records(room_id=None, group_id=None, day=None, report_type=None):
     con = sqlite3.connect(DB_PATH)
     cur = con.cursor()
-    query = "SELECT id, stored_filename, original_filename, room_id, group_id, day, report_type, time, uploader, uploaded_at FROM uploads WHERE 1=1"
+    query = "SELECT id, stored_filename, original_filename, room_id, group_id, day, report_type, uploaded_at FROM uploads WHERE 1=1"
     params = []
     if room_id:
         query += " AND room_id = ?"
@@ -183,7 +178,7 @@ async def upload_api(
     """
     Devices upload an Excel file (multipart/form-data).
     Provide device secret either as header X-Device-Secret or form field 'device_secret'.
-    Form fields: room_id, group_id, day, report_type (daily|periodic), time (optional)
+    Form fields: room_id, group_id, day, report_type (daily|periodic)
     """
     # Check device secret (header preferred)
     provided = x_device_secret or device_secret or request.headers.get("x-device-secret")
@@ -216,8 +211,6 @@ async def upload_api(
         group_id=group_id,
         day=day,
         report_type=report_type,
-        time_val=time,
-        uploader="device",
     )
 
     return {"status": "ok", "stored_filename": stored_name}
@@ -373,8 +366,12 @@ def files_list(
     # Build table rows
     table_rows = ""
     for r in rows:
-        rid, stored_fn, orig_fn, r_room, r_group, r_day, r_type, r_time, r_uploader, r_uploaded_at = r
-        uploaded_fmt = datetime.fromisoformat(r_uploaded_at.replace("Z", "")).strftime("%Y-%m-%d %H:%M:%S")
+        rid, stored_fn, orig_fn, r_room, r_group, r_day, r_type, r_uploaded_at = r
+        uploaded_fmt = (
+            datetime.fromisoformat(r_uploaded_at.replace("Z", "+00:00"))
+            .astimezone(ZoneInfo("Europe/Oslo"))
+            .strftime("%Y-%m-%d %H:%M:%S")
+        )
         delete_link = ""
         if user["role"] == "admin":
             delete_link = f"""<a href="#" onclick="deleteFile({rid}); return false;" style="color:red;">Delete</a>"""
@@ -386,11 +383,10 @@ def files_list(
             <td>{esc(r_group)}</td>
             <td>{esc(r_day)}</td>
             <td>{esc(r_type)}</td>
-            <td>{esc(r_time)}</td>
-            <td>{esc(r_uploader)}</td>
             <td>{uploaded_fmt}</td>
-            <td><a href='/download/{rid}'>Download</a> {delete_link}</td>
-        </tr>
+            <td style="text-align:left; padding-left:0">
+                <a href='/download/{rid}'>Download</a> {delete_link}
+            </td>
         """
 
     if not table_rows:
@@ -452,7 +448,7 @@ def files_list(
                 <option value="daily" {"selected" if report_type=="daily" else ""}>daily</option>
                 <option value="periodic" {"selected" if report_type=="periodic" else ""}>periodic</option>
             </select>
-            
+    
             <button type="submit">Apply Filters</button>
         </form>
 
@@ -460,8 +456,8 @@ def files_list(
             <thead>
                 <tr>
                     <th>ID</th><th>Original filename</th><th>Room</th><th>Group</th>
-                    <th>Day</th><th>Type</th><th>Time</th><th>Uploader</th>
-                    <th>Uploaded at</th><th>Action</th>
+                    <th>Day</th><th>Type</th>
+                    <th>Uploaded at</th><th style="text-align:left;">Action</th>
                 </tr>
             </thead>
             <tbody>
