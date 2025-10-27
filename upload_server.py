@@ -5,7 +5,11 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
-from zoneinfo import ZoneInfo
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:
+    # Fallback for systems without zoneinfo support
+    ZoneInfo = None
 
 from fastapi import (
     Cookie,
@@ -26,11 +30,11 @@ from itsdangerous import URLSafeSerializer
 # ---------- Configuration (change as needed or via env) ----------
 DEVICE_SHARED_SECRET = os.getenv("DEVICE_SHARED_SECRET", "devicesecret123")
 UI_USERNAME = os.getenv("UI_USERNAME", "admin")
-UI_PASSWORD = os.getenv("UI_PASSWORD", "admin123")
+UI_PASSWORD = os.getenv("UI_PASSWORD", "admin@111")
 # All users and roles
 USERS = {
     UI_USERNAME: {"password": UI_PASSWORD, "role": "admin"},  # admin account
-    "kalnes": {"password": "kalnes123", "role": "download"}, # download-only account
+    "kalnes": {"password": "kalnes@123", "role": "download"}, # download-only account
 }
 SECRET_KEY = os.getenv("SECRET_KEY", "replace-this-with-a-strong-secret")
 SESSION_COOKIE = "session_token"
@@ -86,7 +90,7 @@ def add_record(
     cur.execute(
         """
     INSERT INTO uploads (stored_filename, original_filename, room_id, group_id, day, report_type, uploaded_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
     """,
         (
             stored_filename,
@@ -367,11 +371,22 @@ def files_list(
     table_rows = ""
     for r in rows:
         rid, stored_fn, orig_fn, r_room, r_group, r_day, r_type, r_uploaded_at = r
-        uploaded_fmt = (
-            datetime.fromisoformat(r_uploaded_at.replace("Z", "+00:00"))
-            .astimezone(ZoneInfo("Europe/Oslo"))
-            .strftime("%Y-%m-%d %H:%M:%S")
-        )
+        try:
+            if ZoneInfo:
+                uploaded_fmt = (
+                    datetime.fromisoformat(r_uploaded_at.replace("Z", "+00:00"))
+                    .astimezone(ZoneInfo("Europe/Oslo"))
+                    .strftime("%Y-%m-%d %H:%M:%S")
+                )
+            else:
+                # Fallback: just use UTC time
+                uploaded_fmt = (
+                    datetime.fromisoformat(r_uploaded_at.replace("Z", "+00:00"))
+                    .strftime("%Y-%m-%d %H:%M:%S UTC")
+                )
+        except Exception:
+            # If timezone conversion fails, just use the raw timestamp
+            uploaded_fmt = r_uploaded_at
         delete_link = ""
         if user["role"] == "admin":
             delete_link = f"""<a href="#" onclick="deleteFile({rid}); return false;" style="color:red;">Delete</a>"""
