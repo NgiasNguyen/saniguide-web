@@ -87,6 +87,13 @@ def add_record(
 ):
     con = sqlite3.connect(DB_PATH)
     cur = con.cursor()
+    # Get current time in Oslo timezone
+    if ZoneInfo:
+        now_oslo = datetime.now(ZoneInfo("Europe/Oslo"))
+        uploaded_at = now_oslo.isoformat()
+    else:
+        # Fallback: use UTC if ZoneInfo not available
+        uploaded_at = datetime.utcnow().isoformat() + "Z"
     cur.execute(
         """
     INSERT INTO uploads (stored_filename, original_filename, room_id, group_id, day, report_type, uploaded_at)
@@ -99,7 +106,7 @@ def add_record(
             group_id,
             day,
             report_type,
-            datetime.utcnow().isoformat() + "Z",
+            uploaded_at,
         ),
     )
     con.commit()
