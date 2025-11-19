@@ -149,6 +149,57 @@ def get_record_by_id(rec_id: int):
     return row
 
 
+def get_record_by_original_filename(original_filename: str):
+    """Get record by original filename if it exists"""
+    con = sqlite3.connect(DB_PATH)
+    cur = con.cursor()
+    cur.execute(
+        "SELECT id, stored_filename, original_filename FROM uploads WHERE original_filename = ?",
+        (original_filename,),
+    )
+    row = cur.fetchone()
+    con.close()
+    return row
+
+
+def update_record(
+    rec_id: int,
+    stored_filename: str,
+    room_id: Optional[str],
+    group_id: Optional[str],
+    day: Optional[str],
+    report_type: Optional[str],
+):
+    """Update an existing record with new information"""
+    con = sqlite3.connect(DB_PATH)
+    cur = con.cursor()
+    # Get current time in Oslo timezone
+    if ZoneInfo:
+        now_oslo = datetime.now(ZoneInfo("Europe/Oslo"))
+        uploaded_at = now_oslo.isoformat()
+    else:
+        # Fallback: use UTC if ZoneInfo not available
+        uploaded_at = datetime.utcnow().isoformat() + "Z"
+    cur.execute(
+        """
+    UPDATE uploads 
+    SET stored_filename = ?, room_id = ?, group_id = ?, day = ?, report_type = ?, uploaded_at = ?
+    WHERE id = ?
+    """,
+        (
+            stored_filename,
+            room_id,
+            group_id,
+            day,
+            report_type,
+            uploaded_at,
+            rec_id,
+        ),
+    )
+    con.commit()
+    con.close()
+
+
 # ---------- Auth helpers ----------
 def create_session(username: str) -> str:
     return serializer.dumps({"user": username})
@@ -200,31 +251,75 @@ async def upload_api(
     if report_type not in ("daily", "periodic"):
         raise HTTPException(status_code=400, detail="report_type must be 'daily' or 'periodic'")
 
-    # Save file: use uuid filename, keep extension if any
+    # Get original filename
     orig_name = file.filename or "upload"
     ext = Path(orig_name).suffix
-    stored_name = f"{uuid.uuid4().hex}{ext}"
-    dest = UPLOAD_DIR / stored_name
+    
+    # Reset file pointer to beginning in case it was read during form parsing
+    await file.seek(0)
+    
+    # Check if a file with the same original_filename already exists
+    existing_record = get_record_by_original_filename(orig_name)
+    
+    # Reset file pointer again before reading
+    await file.seek(0)
+    
+    if existing_record:
+        # File with same name exists - replace it
+        existing_id, old_stored_name, _ = existing_record
+        
+        # Delete old physical file if it exists
+        old_file_path = UPLOAD_DIR / old_stored_name
+        if old_file_path.exists():
+            old_file_path.unlink()
+        
+        # Generate new stored filename
+        stored_name = f"{uuid.uuid4().hex}{ext}"
+        dest = UPLOAD_DIR / stored_name
+        
+        # Write new file to disk (stream)
+        with dest.open("wb") as out_f:
+            while True:
+                chunk = await file.read(1024 * 64)
+                if not chunk:
+                    break
+                out_f.write(chunk)
+        
+        # Update existing record with new information
+        update_record(
+            rec_id=existing_id,
+            stored_filename=stored_name,
+            room_id=room_id,
+            group_id=group_id,
+            day=day,
+            report_type=report_type,
+        )
+        
+        return {"status": "ok", "stored_filename": stored_name, "action": "replaced"}
+    else:
+        # New file - create new record
+        stored_name = f"{uuid.uuid4().hex}{ext}"
+        dest = UPLOAD_DIR / stored_name
 
-    # Write file to disk (stream)
-    with dest.open("wb") as out_f:
-        while True:
-            chunk = await file.read(1024 * 64)
-            if not chunk:
-                break
-            out_f.write(chunk)
+        # Write file to disk (stream)
+        with dest.open("wb") as out_f:
+            while True:
+                chunk = await file.read(1024 * 64)
+                if not chunk:
+                    break
+                out_f.write(chunk)
 
-    # Save metadata into DB
-    add_record(
-        stored_filename=stored_name,
-        original_filename=orig_name,
-        room_id=room_id,
-        group_id=group_id,
-        day=day,
-        report_type=report_type,
-    )
+        # Save metadata into DB
+        add_record(
+            stored_filename=stored_name,
+            original_filename=orig_name,
+            room_id=room_id,
+            group_id=group_id,
+            day=day,
+            report_type=report_type,
+        )
 
-    return {"status": "ok", "stored_filename": stored_name}
+        return {"status": "ok", "stored_filename": stored_name, "action": "created"}
 
 
 # ---------- UI routes ----------
