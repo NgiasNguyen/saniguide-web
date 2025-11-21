@@ -3,8 +3,10 @@ import os
 import sqlite3
 import uuid
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 from typing import Optional
+import zipfile
 try:
     from zoneinfo import ZoneInfo
 except ImportError:
@@ -23,7 +25,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from itsdangerous import URLSafeSerializer
 
@@ -147,6 +149,19 @@ def get_record_by_id(rec_id: int):
     row = cur.fetchone()
     con.close()
     return row
+
+
+def guess_mime_type(filename: str) -> str:
+    ext = Path(filename).suffix.lower()
+    if ext == ".xlsx":
+        return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    if ext == ".xls":
+        return "application/vnd.ms-excel"
+    if ext == ".csv":
+        return "text/csv"
+    if ext == ".zip":
+        return "application/zip"
+    return "application/octet-stream"
 
 
 def get_record_by_original_filename(original_filename: str):
@@ -494,7 +509,6 @@ def files_list(
             delete_link = f"""<a href="#" onclick="deleteFile({rid}); return false;" style="color:red;">Delete</a>"""
         table_rows += f"""
         <tr>
-            <td>{rid}</td>
             <td>{esc(orig_fn)}</td>
             <td>{esc(r_room)}</td>
             <td>{esc(r_group)}</td>
@@ -502,12 +516,13 @@ def files_list(
             <td>{esc(r_type)}</td>
             <td>{uploaded_fmt}</td>
             <td style="text-align:left; padding-left:0">
-                <a href='/download/{rid}'>Download</a> {delete_link}
+                <a href='/download/{rid}'>Download</a> |
+                <a href='/download/{rid}?format=zip'>Download ZIP</a> {delete_link}
             </td>
         """
 
     if not table_rows:
-        table_rows = "<tr><td colspan='10'>No results</td></tr>"
+        table_rows = "<tr><td colspan='7'>No results</td></tr>"
 
     html = f"""
     <html>
@@ -572,7 +587,7 @@ def files_list(
         <table>
             <thead>
                 <tr>
-                    <th>ID</th><th>Original filename</th><th>Room</th><th>Group</th>
+                    <th>Original filename</th><th>Room</th><th>Group</th>
                     <th>Day</th><th>Type</th>
                     <th>Uploaded at</th><th style="text-align:left;">Action</th>
                 </tr>
@@ -603,8 +618,24 @@ def download_file(rec_id: int, request: Request):
     if not path.exists():
         return PlainTextResponse("File missing on server", status_code=404)
 
-    # FileResponse with filename parameter to set attachment name (handles unicode)
-    return FileResponse(path, media_type="application/octet-stream", filename=orig_fn)
+    download_format = request.query_params.get("format")
+
+    if download_format == "zip":
+        zip_buffer = BytesIO()
+        zip_name = f"{Path(orig_fn).stem}.zip"
+        with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zipf:
+            zipf.write(path, arcname=orig_fn)
+        zip_buffer.seek(0)
+        return StreamingResponse(
+            zip_buffer,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f"attachment; filename={zip_name}"
+            },
+        )
+
+    media_type = guess_mime_type(orig_fn)
+    return FileResponse(path, media_type=media_type, filename=orig_fn)
 
 @api.post("/delete/{rec_id}")
 def delete_file(rec_id: int, request: Request):
